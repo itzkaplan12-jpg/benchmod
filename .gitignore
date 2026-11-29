@@ -14,3 +14,6 @@ AGENTS.md
 
 verify/bin/
 verify/obj/
+
+tools/
+dump/
