@@ -21,6 +21,13 @@ namespace BenchMod
         public float speedBase = 6.5f;           // game's natural speed, used as the multiplier base
         public string headTransform = "";        // optional, defaults to Camera.main
 
+        // --- tuning ---
+        public float speedMultiplier = 1.25f;    // 1.0 - 3.0
+        public bool safeSpeed = true;            // cap + ease
+        public float safeSpeedMax = 1.35f;       // ceiling when safeSpeed is on
+        public float armScale = 1.45f;           // 1.0 - 2.2
+        public bool espEnabled = true;
+
         // --- long arms ---
         public string[] leftHandTransforms = new string[0];
         public string[] rightHandTransforms = new string[0];
@@ -87,6 +94,11 @@ namespace BenchMod
                 playerClass = "FILL_player_class",
                 speedFields = new[] { "FILL_speed_field" },
                 speedBase = 6.5f,
+                speedMultiplier = 1.25f,
+                safeSpeed = true,
+                safeSpeedMax = 1.35f,
+                armScale = 1.45f,
+                espEnabled = true,
                 leftHandTransforms = new[] { "FILL_left_hand_path" },
                 rightHandTransforms = new[] { "FILL_right_hand_path" },
                 monsterClass = "FILL_monster_class",
@@ -96,11 +108,35 @@ namespace BenchMod
             File.WriteAllText(ConfigPath, JsonUtility.ToJson(t, true));
         }
 
+        // Menu values written back to disk so a good setting survives a restart.
+        private void SaveConfig()
+        {
+            Cfg.speedMultiplier = SpeedMul;
+            Cfg.safeSpeed = SafeSpeed;
+            Cfg.safeSpeedMax = SafeSpeedMax;
+            Cfg.armScale = ArmScale;
+            Cfg.espEnabled = EspOn;
+            try
+            {
+                File.WriteAllText(ConfigPath, JsonUtility.ToJson(Cfg, true));
+                _status = "config saved";
+            }
+            catch (Exception e) { _status = "save failed: " + e.Message; }
+        }
+
         private void LoadConfig()
         {
             try
             {
                 Cfg = JsonUtility.FromJson<BenchConfig>(File.ReadAllText(ConfigPath)) ?? new BenchConfig();
+
+                // config drives the initial state; the menu can still change it live
+                SpeedMul   = Mathf.Clamp(Cfg.speedMultiplier, 1f, 3f);
+                SafeSpeed  = Cfg.safeSpeed;
+                SafeSpeedMax = Mathf.Clamp(Cfg.safeSpeedMax, 1f, 3f);
+                ArmScale   = Mathf.Clamp(Cfg.armScale, 1f, 2.2f);
+                EspOn      = Cfg.espEnabled;
+
                 _typeCache.Clear();
                 _playerType = null; _monsterType = null; _player = null; _hands.Clear();
                 _status = string.IsNullOrEmpty(Cfg.playerClass) || Cfg.playerClass.StartsWith("FILL")
@@ -338,6 +374,7 @@ namespace BenchMod
 
             GUILayout.Space(6);
             if (GUILayout.Button("reload config")) { LoadConfig(); _rescan = 0f; }
+            if (GUILayout.Button("save config")) { SaveConfig(); }
             GUILayout.EndVertical();
             GUI.DragWindow();
         }

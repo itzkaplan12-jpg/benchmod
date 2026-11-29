@@ -5,6 +5,11 @@
   ],
   "speedBase": 6.5,
   "headTransform": "",
+  "speedMultiplier": 1.25,
+  "safeSpeed": true,
+  "safeSpeedMax": 1.35,
+  "armScale": 1.45,
+  "espEnabled": true,
   "leftHandTransforms": [
     "FILL_left_hand_path"
   ],
