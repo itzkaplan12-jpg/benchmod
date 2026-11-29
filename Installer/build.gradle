@@ -1,0 +1,6 @@
+// Build only needs the Android Gradle plugin; no third-party libraries.
+buildscript {
+    repositories { google(); mavenCentral() }
+    dependencies { classpath "com.android.tools.build:gradle:8.1.4" }
+}
+allprojects { repositories { google(); mavenCentral() } }

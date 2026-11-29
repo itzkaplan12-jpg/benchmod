@@ -1,0 +1,46 @@
+plugins { id "com.android.application" }
+
+// Both values are injected at build time so the source never hardcodes a repo.
+//   DLL_URL       -> https://github.com/<owner>/<repo>/releases/latest/download/BenchMod.dll
+//   GAME_PACKAGE  -> the game's Android package name
+def dllUrl = System.getenv("DLL_URL")
+if (dllUrl == null || dllUrl.isEmpty()) {
+    def repo = System.getenv("GITHUB_REPOSITORY")
+    dllUrl = (repo != null && !repo.isEmpty())
+            ? "https://github.com/${repo}/releases/latest/download/BenchMod.dll"
+            : "https://github.com/OWNER/REPO/releases/latest/download/BenchMod.dll"
+}
+def gamePkg = System.getenv("GAME_PACKAGE")
+if (gamePkg == null || gamePkg.isEmpty()) gamePkg = "com.PlayGilla.GILLA"
+
+android {
+    namespace "com.bench.installer"
+    compileSdk 33
+
+    defaultConfig {
+        applicationId "com.bench.installer"
+        minSdk 29          // Quest 2 ships Android 10 (API 29)
+        targetSdk 32
+        versionCode 1
+        versionName "1.0"
+
+        buildConfigField "String", "DLL_URL", "\"${dllUrl}\""
+        buildConfigField "String", "GAME_PACKAGE", "\"${gamePkg}\""
+    }
+
+    buildFeatures { buildConfig true }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled false
+            signingConfig signingConfigs.debug   // sideload only; no store listing
+        }
+    }
+
+    lint { abortOnError false }
+}

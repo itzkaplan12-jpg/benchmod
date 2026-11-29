@@ -8,65 +8,20 @@
     <Nullable>disable</Nullable>
     <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
     <GenerateAssemblyInfo>false</GenerateAssemblyInfo>
-    <!-- refs/ holds the interop assemblies generated on the headset -->
-    <RefsDir Condition="'$(RefsDir)' == ''">$(MSBuildThisFileDirectory)..\refs\</RefsDir>
+    <DebugType>none</DebugType>
+    <!-- MelonLoader ships as a .NET Framework assembly; netstandard2.1 links it fine. -->
+    <NoWarn>$(NoWarn);NU1701</NoWarn>
   </PropertyGroup>
 
+  <!--
+    No game assemblies required. Everything below is public:
+      LavaGang.MelonLoader  - the mod loader ABI
+      UnityEngine.Modules   - Unity 2021.3 reference assemblies
+    The game's own types are discovered at runtime, never linked at build time.
+  -->
   <ItemGroup>
-    <PackageReference Include="MelonLoader" Version="0.6.6" />
+    <PackageReference Include="LavaGang.MelonLoader" Version="0.7.2" />
+    <PackageReference Include="UnityEngine.Modules" Version="2021.3.33" />
   </ItemGroup>
-
-  <!-- Generic Unity modules. Assembly-CSharp comes from the target game. -->
-  <ItemGroup>
-    <Reference Include="Assembly-CSharp">
-      <HintPath>$(RefsDir)Assembly-CSharp.dll</HintPath>
-      <Private>false</Private>
-    </Reference>
-    <Reference Include="UnityEngine">
-      <HintPath>$(RefsDir)UnityEngine.dll</HintPath>
-      <Private>false</Private>
-    </Reference>
-    <Reference Include="UnityEngine.CoreModule">
-      <HintPath>$(RefsDir)UnityEngine.CoreModule.dll</HintPath>
-      <Private>false</Private>
-    </Reference>
-    <Reference Include="UnityEngine.IMGUIModule">
-      <HintPath>$(RefsDir)UnityEngine.IMGUIModule.dll</HintPath>
-      <Private>false</Private>
-    </Reference>
-    <Reference Include="UnityEngine.InputLegacyModule">
-      <HintPath>$(RefsDir)UnityEngine.InputLegacyModule.dll</HintPath>
-      <Private>false</Private>
-    </Reference>
-    <Reference Include="UnityEngine.PhysicsModule">
-      <HintPath>$(RefsDir)UnityEngine.PhysicsModule.dll</HintPath>
-      <Private>false</Private>
-    </Reference>
-    <Reference Include="UnityEngine.XRModule">
-      <HintPath>$(RefsDir)UnityEngine.XRModule.dll</HintPath>
-      <Private>false</Private>
-    </Reference>
-    <Reference Include="UnityEngine.AnimationModule">
-      <HintPath>$(RefsDir)UnityEngine.AnimationModule.dll</HintPath>
-      <Private>false</Private>
-    </Reference>
-    <Reference Include="UnityEngine.JSONSerializeModule">
-      <HintPath>$(RefsDir)UnityEngine.JSONSerializeModule.dll</HintPath>
-      <Private>false</Private>
-    </Reference>
-    <Reference Include="UnityEngine.UIModule">
-      <HintPath>$(RefsDir)UnityEngine.UIModule.dll</HintPath>
-      <Private>false</Private>
-    </Reference>
-    <Reference Include="Il2CppInterop.Runtime">
-      <HintPath>$(RefsDir)Il2CppInterop.Runtime.dll</HintPath>
-      <Private>false</Private>
-    </Reference>
-  </ItemGroup>
-
-  <Target Name="CheckRefs" BeforeTargets="ResolveAssemblyReferences">
-    <Error Condition="!Exists('$(RefsDir)Assembly-CSharp.dll')"
-           Text="Missing $(RefsDir)Assembly-CSharp.dll - run scripts/fetch_refs.ps1 -FromDevice first." />
-  </Target>
 
 </Project>

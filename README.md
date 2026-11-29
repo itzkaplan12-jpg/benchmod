@@ -1,114 +1,85 @@
-# BenchMod — Unity Quest game mod
+# BenchMod — Quest mod
 
-Config-driven mod for any Unity **IL2CPP** game on Meta Quest. Speed, extended arm reach, entity ESP.
-Binds to a game by name, not by hardcoded offsets — fill `config/bench.json` and it works.
+Speed, long arms, wall bounce and entity ESP for a Unity IL2CPP game on Meta Quest 2.
+No game files needed to build. The mod finds the game's classes at runtime.
 
-Built for **LemonLoader** (MelonLoader on Android). Ships as a `.dll` plugin.
+## Install (no PC)
 
-## Features
+1. Open the **Releases** page on your Quest browser
+2. Download **BenchInstaller.apk** → allow install from unknown sources
+3. Launch **Bench Installer** from Unknown Sources
+4. Tap **grant file access** → allow
+5. Tap **INSTALL MOD**
+6. Launch the game
 
-| Feature | Control | How it binds |
-|---|---|---|
-| Speed | slider 1.0x – 1.35x (safe) | overwrites float fields on the player class, eased over ~12 frames, originals restored on unload |
-| Long arms | slider 1.0x – 2.2x | pushes hand transforms outward from the head each frame |
-| Entity ESP | toggle | scans for the monster class, projects to screen with name + distance |
-| Tagged-only filter | toggle | reads configured bool fields to highlight tagged entities |
-| Menu | B / Y button | draggable IMGUI window, live config reload |
+You also need **LemonLoader** installed on the game once (patches it to load mods).
+LemonLoader release: https://github.com/LemonLoader/MelonLoader/releases
 
-## How binding works
+## Use
 
-Nothing is hardcoded. `config/bench.json` names what to touch:
+Press **B** (right controller primary button) to toggle the menu.
 
-```json
-{
-  "playerClass": "PlayerController",
-  "speedFields": ["maxSpeed", "velocityLimit"],
-  "speedBase": 6.5,
-  "leftHandTransforms": ["Hands/Left"],
-  "rightHandTransforms": ["Hands/Right"],
-  "monsterClass": "Monster",
-  "monsterNameField": "displayName",
-  "monsterTagFields": ["isHostile"]
-}
-```
+**bind tab** — press `scan classes`. It lists every live component that has a
+speed-ish float field and every component whose name looks hostile.
+Click one to bind it. Nothing is hardcoded.
 
-`playerClass` and `monsterClass` are **type names**, not paths — the mod scans loaded assemblies
-and matches on name. Transform paths are relative to the player or the camera; whichever resolves first wins.
+**move tab** — speed slider, safe cap, instant toggle, long arms.
+**phys tab** — wall bounce + friction. Low bounce and high friction is what feels
+sticky; this does the opposite.
+**esp tab** — draws bound monster types with distance.
 
-`speedBase` is the game's natural speed. The slider multiplies it, so `x1.25` at `speedBase 6.5`
-writes `8.1` into every field in `speedFields`.
+Hit **save** so it survives a restart.
 
-**Safe speed is on by default.** The multiplier is capped at 1.35x and eased toward the target over
-roughly 12 frames (`Mathf.Lerp` at 0.08), so a slider move never snaps the value in a single tick.
-Turn `safe` off in the menu to unlock up to 3.0x — the raw value is written immediately and is far
+## Safe speed
+
+On by default. Multiplier is capped at `safeSpeedMax` (1.35x) and eased toward the
+target over ~12 frames, so a slider move never snaps the value in one tick.
+Turn `safe` off to unlock 3.0x. That writes the raw value immediately and is much
 more visible to server-side movement checks.
 
-## Finding the names
+## Build locally
 
 ```powershell
-.\scripts\dump_il2cpp.ps1 -Package com.vendor.game
-```
-
-Pulls the APK, extracts `libil2cpp.so` + `global-metadata.dat`, runs Il2CppDumper, and writes:
-
-```
-dump/classes.txt   every type name
-dump/fields.txt    every field name
-dump/dump.cs       full generated C# stubs
-```
-
-Grep for candidates:
-
-```powershell
-Select-String -Path .\dump\classes.txt -Pattern "Player|Monster|Enemy|Creature|NPC"
-```
-
-Then open `dump/dump.cs` and read the fields on the class you found. That gives you
-`speedFields`, `monsterNameField`, and `monsterTagFields`.
-
-Needs `Il2CppDumper.exe` in `tools/Il2CppDumper/` — from
-https://github.com/Perfare/Il2CppDumper/releases
-
-## Build
-
-```powershell
-# 1. launch the LemonLoader-patched game once, sit at the menu ~30s, close it
-# 2. pull the generated interop assemblies
-.\scripts\fetch_refs.ps1 -FromDevice
-
-# 3. build
 dotnet build .\BenchMod\BenchMod.csproj -c Release
-#    -> BenchMod\bin\Release\BenchMod.dll
+# -> BenchMod\bin\Release\BenchMod.dll
 ```
 
-`refs/` is gitignored. Game assemblies are not redistributed here.
+Two public NuGet packages, nothing else:
 
-## Install
+- `LavaGang.MelonLoader` — mod loader ABI
+- `UnityEngine.Modules` — Unity 2021.3 reference assemblies
+
+The game's own assemblies are never referenced at build time. Everything is
+resolved by reflection when the mod runs.
+
+## Build the installer APK
+
+Needs Java 17 + Android SDK.
 
 ```powershell
-adb shell mkdir -p /sdcard/Mods
-adb push .\BenchMod\bin\Release\BenchMod.dll /sdcard/Mods/
+cd Installer
+gradle assembleRelease
+# -> Installer\app\build\outputs\apk\release\app-release.apk
 ```
 
-Config lives at `/sdcard/Android/data/<package>/files/MelonLoader/UserData/BenchMod/bench.json`.
-A template is written on first launch — fill it, then hit **reload config** in the menu.
+`DLL_URL` and `GAME_PACKAGE` are injected from environment variables. On GitHub
+Actions they come from `GITHUB_REPOSITORY` and the `GAME_PACKAGE` repo variable.
 
-## Version drift
+## CI
 
-Every game-facing member is reflected and fails soft:
+Push to `main` → both artifacts build.
+Push a tag `v1.0.0` → both files attach to the release.
 
-- Missing type → feature silently disables, `_status` in the menu says what is wrong
-- Missing field → skipped, other fields still apply
-- Original float values are captured before the first write and restored on unload
+Set the repo variable `GAME_PACKAGE` to the game's Android package name so the
+installer's "open game" button works.
 
 ## Layout
 
 ```
-BenchMod/BenchMod.cs       plugin source
-BenchMod/BenchMod.csproj   build, references refs/
-config/bench.json          example binding
-scripts/dump_il2cpp.ps1    extract + dump game classes
-scripts/fetch_refs.ps1     pull interop assemblies from headset
-scripts/build_apk.ps1      inject + sign APK
-.github/workflows/         CI
+BenchMod/BenchMod.cs        plugin source
+BenchMod/BenchMod.csproj    build
+Installer/                  one-tap Android installer
+config/bench.json           example config
+.github/workflows/build.yml CI: dll + apk + release
+scripts/                    optional PC-side tooling
 ```

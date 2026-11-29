@@ -13,6 +13,10 @@ env:
   DOTNET_SKIP_FIRST_TIME_EXPERIENCE: true
 
 jobs:
+  # ---------------------------------------------------------------------------
+  # The mod DLL. No game files needed - it builds against public NuGet packages
+  # and discovers the game's types at runtime.
+  # ---------------------------------------------------------------------------
   dll:
     name: build BenchMod.dll
     runs-on: ubuntu-latest
@@ -23,26 +27,13 @@ jobs:
         with:
           dotnet-version: ${{ env.DOTNET_VERSION }}
 
-      # Reference assemblies are game files and are not committed.
-      # Set REFS_ZIP_URL to a zip containing Assembly-CSharp.dll + Unity modules.
-      - name: fetch reference assemblies
-        if: ${{ env.REFS_ZIP_URL != '' }}
-        run: |
-          curl -fsSL "$REFS_ZIP_URL" -o /tmp/refs.zip
-          unzip -o -q /tmp/refs.zip -d refs
-        env:
-          REFS_ZIP_URL: ${{ secrets.REFS_ZIP_URL }}
-
-      - name: check refs
-        run: |
-          if [ ! -f refs/Assembly-CSharp.dll ]; then
-            echo "::error::refs/Assembly-CSharp.dll missing."
-            echo "Set the REFS_ZIP_URL repository secret to a zip of the game's Managed assemblies."
-            exit 1
-          fi
-
       - name: restore + build
-        run: dotnet build BenchMod/BenchMod.csproj -c Release -p:RefsDir=$GITHUB_WORKSPACE/refs/
+        run: dotnet build BenchMod/BenchMod.csproj -c Release
+
+      - name: check output
+        run: |
+          ls -la BenchMod/bin/Release/BenchMod.dll
+          test -s BenchMod/bin/Release/BenchMod.dll
 
       - uses: actions/upload-artifact@v4
         with:
@@ -50,65 +41,56 @@ jobs:
           path: BenchMod/bin/Release/BenchMod.dll
           if-no-files-found: error
 
+  # ---------------------------------------------------------------------------
+  # The one-tap installer. This is the APK the user downloads onto the headset.
+  # ---------------------------------------------------------------------------
   apk:
-    name: patch APK
-    needs: dll
+    name: build installer APK
     runs-on: ubuntu-latest
-    # Only runs when a base APK is supplied through the GORILLA_APK_URL secret.
-    if: ${{ github.event_name == 'workflow_dispatch' }}
     steps:
       - uses: actions/checkout@v4
 
-      - uses: actions/setup-dotnet@v4
+      - uses: actions/setup-java@v4
         with:
-          dotnet-version: ${{ env.DOTNET_VERSION }}
+          distribution: temurin
+          java-version: '17'
 
-      - uses: actions/download-artifact@v4
+      - uses: android-actions/setup-android@v3
+
+      - uses: gradle/actions/setup-gradle@v3
         with:
-          name: BenchMod-dll
-          path: dist
+          gradle-version: '8.5'
 
-      - name: android toolchain
+      - name: install SDK platform + build tools
         run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq apktool android-sdk-build-tools unzip
-          echo "$(dirname "$(find / -name zipalign -type f 2>/dev/null | head -1)")" >> $GITHUB_PATH
+          sdkmanager --install "platforms;android-33" "build-tools;34.0.0" > /dev/null
+          echo "sdk.dir=$ANDROID_SDK_ROOT" > Installer/local.properties
 
-      - name: fetch base apk
-        run: |
-          if [ -z "$GORILLA_APK_URL" ]; then
-            echo "::error::GORILLA_APK_URL secret not set - skipping is handled by the job condition"
-            exit 1
-          fi
-          curl -fsSL "$GORILLA_APK_URL" -o base.apk
+      - name: gradle build
+        working-directory: Installer
         env:
-          GORILLA_APK_URL: ${{ secrets.GORILLA_APK_URL }}
+          GAME_PACKAGE: ${{ vars.GAME_PACKAGE }}
+        run: gradle assembleRelease --no-daemon --stacktrace
 
-      - name: patch + sign
+      - name: collect apk
         run: |
-          apktool d -f -q base.apk -o decoded
-          mkdir -p decoded/assets/Mods
-          cp dist/BenchMod.dll decoded/assets/Mods/
-          apktool b -q decoded -o unsigned.apk
-          zipalign -f -p 4 unsigned.apk aligned.apk
-          keytool -genkeypair -keystore bench.jks -alias bench \
-            -keyalg RSA -keysize 2048 -validity 10000 \
-            -storepass benchmod -keypass benchmod \
-            -dname "CN=BenchMod, OU=Bench, O=Bench, L=NA, S=NA, C=NA"
-          apksigner sign --ks bench.jks --ks-key-alias bench \
-            --ks-pass pass:benchmod --key-pass pass:benchmod \
-            --out dist/GorillaTag-bench.apk aligned.apk
-          apksigner verify dist/GorillaTag-bench.apk
+          mkdir -p dist
+          find Installer -name "*.apk" -type f
+          cp "$(find Installer -name '*.apk' -type f | head -1)" dist/BenchInstaller.apk
+          ls -la dist
 
       - uses: actions/upload-artifact@v4
         with:
-          name: GorillaTag-bench-apk
-          path: dist/GorillaTag-bench.apk
+          name: BenchInstaller-apk
+          path: dist/BenchInstaller.apk
           if-no-files-found: error
 
+  # ---------------------------------------------------------------------------
+  # Tag a release and both files show up as downloads.
+  # ---------------------------------------------------------------------------
   release:
     name: publish release
-    needs: dll
+    needs: [ dll, apk ]
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     permissions:
@@ -117,9 +99,23 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           name: BenchMod-dll
-          path: out
+          path: out/dll
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: BenchInstaller-apk
+          path: out/apk
+
+      - name: flatten
+        run: |
+          mkdir -p files
+          cp out/dll/BenchMod.dll files/
+          cp out/apk/BenchInstaller.apk files/
+          ls -la files
 
       - uses: softprops/action-gh-release@v2
         with:
-          files: out/BenchMod.dll
+          files: |
+            files/BenchMod.dll
+            files/BenchInstaller.apk
           generate_release_notes: true

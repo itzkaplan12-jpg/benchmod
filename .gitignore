@@ -15,5 +15,11 @@ AGENTS.md
 verify/bin/
 verify/obj/
 
+# Android build output
+Installer/.gradle/
+Installer/build/
+Installer/app/build/
+Installer/local.properties
+
 tools/
 dump/
