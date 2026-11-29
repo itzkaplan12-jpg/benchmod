@@ -9,7 +9,7 @@ Built for **LemonLoader** (MelonLoader on Android). Ships as a `.dll` plugin.
 
 | Feature | Control | How it binds |
 |---|---|---|
-| Speed | slider 1.0x – 3.0x | overwrites float fields on the player class, restores originals on unload |
+| Speed | slider 1.0x – 1.35x (safe) | overwrites float fields on the player class, eased over ~12 frames, originals restored on unload |
 | Long arms | slider 1.0x – 2.2x | pushes hand transforms outward from the head each frame |
 | Entity ESP | toggle | scans for the monster class, projects to screen with name + distance |
 | Tagged-only filter | toggle | reads configured bool fields to highlight tagged entities |
@@ -35,8 +35,13 @@ Nothing is hardcoded. `config/bench.json` names what to touch:
 `playerClass` and `monsterClass` are **type names**, not paths — the mod scans loaded assemblies
 and matches on name. Transform paths are relative to the player or the camera; whichever resolves first wins.
 
-`speedBase` is the game's natural speed. The slider multiplies it, so `x2.0` at `speedBase 6.5`
-writes `13.0` into every field in `speedFields`.
+`speedBase` is the game's natural speed. The slider multiplies it, so `x1.25` at `speedBase 6.5`
+writes `8.1` into every field in `speedFields`.
+
+**Safe speed is on by default.** The multiplier is capped at 1.35x and eased toward the target over
+roughly 12 frames (`Mathf.Lerp` at 0.08), so a slider move never snaps the value in a single tick.
+Turn `safe` off in the menu to unlock up to 3.0x — the raw value is written immediately and is far
+more visible to server-side movement checks.
 
 ## Finding the names
 

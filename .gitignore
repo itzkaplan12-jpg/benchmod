@@ -11,3 +11,6 @@ refs/*.dll
 *.user
 
 AGENTS.md
+
+verify/bin/
+verify/obj/

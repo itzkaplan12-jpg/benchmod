@@ -35,7 +35,11 @@ namespace BenchMod
     {
         // ---- toggles ----
         public static bool SpeedOn;
-        public static float SpeedMul = 2.0f;
+        public static float SpeedMul = 1.25f;
+        // SafeSpeed caps the multiplier and eases changes so movement stays plausible.
+        public static bool SafeSpeed = true;
+        public static float SafeSpeedMax = 1.35f;
+        private static float _appliedMul = 1f;
         public static bool LongArmsOn;
         public static float ArmScale = 1.45f;
         public static bool EspOn = true;
@@ -148,8 +152,7 @@ namespace BenchMod
 
         public override void OnUpdate()
         {
-            bool btn = false;
-            try { btn = ControllerInputPoller.instance.rightControllerPrimaryButton; } catch { }
+            bool btn = ReadMenuButton();
             if (btn && !_prevBtn) MenuOpen = !MenuOpen;
             _prevBtn = btn;
 
@@ -158,10 +161,35 @@ namespace BenchMod
             if (Time.time - _rescan > 0.5f) { _rescan = Time.time; ScanTargets(); }
         }
 
+        // Generic XR read so this works on any game, not just one studio's input wrapper.
+        private static bool ReadMenuButton()
+        {
+            try
+            {
+                var dev = UnityEngine.XR.InputDevices.GetDeviceAtXRNode(UnityEngine.XR.XRNode.RightHand);
+                if (dev.isValid &&
+                    dev.TryGetFeatureValue(UnityEngine.XR.CommonUsages.primaryButton, out bool pressed))
+                    return pressed;
+            }
+            catch { }
+
+            try { return Input.GetKey(KeyCode.JoystickButton1); } catch { }
+            return false;
+        }
+
         private void ApplySpeed()
         {
             if (_playerType == null) { _playerType = Resolve(Cfg.playerClass); if (_playerType == null) return; }
             if (_player == null) { _player = FindInstance(_playerType); if (_player == null) return; }
+
+            float ceiling = SafeSpeed ? SafeSpeedMax : 3f;
+            float target = Mathf.Clamp(SpeedMul, 1f, ceiling);
+
+            // ease toward target so a slider move never snaps the value in one frame
+            _appliedMul = Mathf.Lerp(_appliedMul, target, 0.08f);
+            if (Mathf.Abs(_appliedMul - target) < 0.002f) _appliedMul = target;
+
+            float written = Cfg.speedBase * _appliedMul;
 
             for (int i = 0; i < Cfg.speedFields.Length; i++)
             {
@@ -171,7 +199,7 @@ namespace BenchMod
                 try
                 {
                     if (!_origFloat.ContainsKey(f)) _origFloat[f] = (float)f.GetValue(_player);
-                    f.SetValue(_player, Cfg.speedBase * SpeedMul);
+                    f.SetValue(_player, written);
                 }
                 catch { }
             }
@@ -222,7 +250,8 @@ namespace BenchMod
             {
                 var found = UnityEngine.Object.FindObjectsOfType(_monsterType);
                 int n = Mathf.Min(found.Length, 128);
-                for (int i = 0; i < n; i++) if (found[i] != null) _targets.Add(found[i]);
+                for (int i = 0; i < n; i++)
+                    if (found[i] is Component c) _targets.Add(c);
             }
             catch { }
         }
@@ -289,8 +318,11 @@ namespace BenchMod
 
             GUILayout.Label("movement", _hdr);
             SpeedOn = GUILayout.Toggle(SpeedOn, "speed");
-            SpeedMul = GUILayout.HorizontalSlider(SpeedMul, 1f, 3f);
-            GUILayout.Label("  x" + SpeedMul.ToString("F2"));
+            SafeSpeed = GUILayout.Toggle(SafeSpeed, "safe (cap 1.35x, eased)");
+            float ceiling = SafeSpeed ? SafeSpeedMax : 3f;
+            SpeedMul = GUILayout.HorizontalSlider(SpeedMul, 1f, ceiling);
+            if (SpeedMul > ceiling) SpeedMul = ceiling;
+            GUILayout.Label("  set x" + SpeedMul.ToString("F2") + "   live x" + _appliedMul.ToString("F2"));
 
             GUILayout.Space(6);
             GUILayout.Label("arms", _hdr);
