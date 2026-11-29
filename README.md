@@ -19,16 +19,21 @@ Preferences persist through MelonLoader's preference system.
 
 ## Build
 
-```powershell
-# 1. point refs/ at the game's managed assemblies
-.\scripts\fetch_refs.ps1 -Apk "C:\path\to\GorillaTag.apk"
-#    or, if you already decoded it:
-.\scripts\fetch_refs.ps1 -ManagedDir "C:\gt\decoded\assets\bin\Data\Managed"
+Gorilla Tag Quest is IL2CPP — the APK contains `libil2cpp.so` and `global-metadata.dat`, not
+managed assemblies. LemonLoader generates the interop assemblies on the headset at first launch.
+Those generated files are the build references.
 
-# 2. build the plugin
+```powershell
+# 1. launch the LemonLoader-patched game once, sit at the menu ~30s, close it
+# 2. pull the generated assemblies
+.\scripts\fetch_refs.ps1 -FromDevice
+
+# 3. build the plugin
 dotnet build .\BenchMod\BenchMod.csproj -c Release
 #    -> BenchMod\bin\Release\BenchMod.dll
 ```
+
+Already have the assemblies on disk? `.\scripts\fetch_refs.ps1 -ManagedDir "C:\gt\Il2CppAssemblies"`
 
 `refs/` is gitignored. Game assemblies are not redistributed here.
 
