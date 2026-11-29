@@ -87,6 +87,13 @@ public class MainActivity extends Activity {
         });
         root.addView(log);
 
+        Button scan = new Button(this);
+        scan.setText("SCAN GAME");
+        scan.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { scanGame(); }
+        });
+        root.addView(scan);
+
         Button perms = new Button(this);
         perms.setText("grant file access");
         perms.setOnClickListener(new View.OnClickListener() {
@@ -239,8 +246,103 @@ public class MainActivity extends Activity {
         }).start();
     }
 
-    private void launchGame() {
-        Intent i = getPackageManager().getLaunchIntentForPackage(BuildConfig.GAME_PACKAGE);
+    /**
+     * Reads the game's own APK and reports what a mod loader needs to know:
+     * Unity version, ABIs, and whether it is a split install.
+     * PackageManager.sourceDir points at base.apk, which is world readable.
+     */
+    private void scanGame() {
+        if (!hasStorage()) { askStorage(); return; }
+
+        StringBuilder sb = new StringBuilder();
+        try {
+            android.content.pm.PackageInfo pi = getPackageManager()
+                    .getPackageInfo(BuildConfig.GAME_PACKAGE, 0);
+
+            sb.append("package   ").append(pi.packageName).append('\n');
+            sb.append("version   ").append(pi.versionName)
+              .append(" (").append(pi.getLongVersionCode()).append(")\n");
+            sb.append("apk       ").append(pi.applicationInfo.sourceDir).append('\n');
+            sb.append("abis      ");
+            String[] abis = android.os.Build.SUPPORTED_ABIS;
+            for (int i = 0; i < abis.length; i++) sb.append(abis[i]).append(i + 1 < abis.length ? " " : "");
+            sb.append("\n\n");
+
+            String unity = null;
+            StringBuilder libs = new StringBuilder();
+
+            java.util.zip.ZipFile zip = new java.util.zip.ZipFile(pi.applicationInfo.sourceDir);
+            try {
+                java.util.Enumeration<? extends java.util.zip.ZipEntry> en = zip.entries();
+                while (en.hasMoreElements()) {
+                    java.util.zip.ZipEntry e = en.nextElement();
+                    String n = e.getName();
+                    if (n.startsWith("lib/") && n.endsWith(".so")) libs.append("  ").append(n).append('\n');
+                }
+
+                // globalgamemanagers carries the Unity version as a plain string in its header.
+                String[] candidates = {
+                        "assets/bin/Data/globalgamemanagers",
+                        "assets/bin/Data/data.unity3d"
+                };
+                for (int c = 0; c < candidates.length && unity == null; c++) {
+                    java.util.zip.ZipEntry e = zip.getEntry(candidates[c]);
+                    if (e == null) continue;
+                    java.io.InputStream in = zip.getInputStream(e);
+                    byte[] head = new byte[16384];
+                    int read = 0, n;
+                    while (read < head.length && (n = in.read(head, read, head.length - read)) > 0) read += n;
+                    in.close();
+
+                    String text = new String(head, 0, Math.max(read, 0), "ISO-8859-1");
+                    java.util.regex.Matcher m = java.util.regex.Pattern
+                            .compile("\\d{4}\\.\\d+\\.\\d+[abfp]\\d+")
+                            .matcher(text);
+                    if (m.find()) unity = m.group();
+                }
+            } finally {
+                try { zip.close(); } catch (Exception ignored) { }
+            }
+
+            sb.append("unity     ").append(unity == null ? "not found in header" : unity).append("\n\n");
+            sb.append("native libs\n").append(libs.length() == 0 ? "  none\n" : libs.toString());
+
+            sb.append("\nloader    LemonLoader targets Unity 2021.3 and newer\n");
+        } catch (android.content.pm.PackageManager.NameNotFoundException e) {
+            sb.append("not installed as: ").append(BuildConfig.GAME_PACKAGE).append("\n\n");
+            sb.append("games found on this headset:\n");
+            try {
+                java.util.List<android.content.pm.PackageInfo> all =
+                        getPackageManager().getInstalledPackages(0);
+                for (android.content.pm.PackageInfo p : all) {
+                    String n = p.packageName.toLowerCase();
+                    if (n.contains("gilla") || n.contains("gilla") || n.contains("gorilla")
+                            || n.contains("monkey") || n.contains("ape")) {
+                        sb.append("  ").append(p.packageName)
+                          .append("  v").append(p.versionName).append('\n');
+                    }
+                }
+            } catch (Exception ignored) { }
+        } catch (Exception e) {
+            sb.append("scan failed: ").append(e).append('\n');
+        }
+
+        TextView tv = new TextView(this);
+        tv.setTextSize(11);
+        tv.setTextIsSelectable(true);
+        tv.setText(sb.toString());
+
+        ScrollView sv = new ScrollView(this);
+        sv.addView(tv);
+
+        android.app.AlertDialog.Builder b = new android.app.AlertDialog.Builder(this);
+        b.setTitle("game scan");
+        b.setView(sv);
+        b.setPositiveButton("close", null);
+        b.show();
+    }
+
+    private void launchGame() {        Intent i = getPackageManager().getLaunchIntentForPackage(BuildConfig.GAME_PACKAGE);
         if (i == null) { say("game not installed, or package name is wrong: " + BuildConfig.GAME_PACKAGE); return; }
         startActivity(i);
     }
