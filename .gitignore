@@ -1,0 +1,13 @@
+bin/
+obj/
+dist/
+keystore/
+refs/*.dll
+*.apk
+*.jks
+*.keystore
+.vs/
+.idea/
+*.user
+
+AGENTS.md
