@@ -264,9 +264,17 @@ namespace BenchMod
 
         public override void OnInitializeMelon()
         {
-            try { Directory.CreateDirectory(ConfigDir); } catch { }
-            LoadConfig();
-            LoggerInstance.Msg("bench up - " + Discovery.AllTypes.Count + " game types visible");
+            // A mod must never be the reason the game dies on launch.
+            try
+            {
+                Directory.CreateDirectory(ConfigDir);
+                LoadConfig();
+                LoggerInstance.Msg("bench up");
+            }
+            catch (Exception e)
+            {
+                try { LoggerInstance.Error("bench init failed: " + e); } catch { }
+            }
         }
 
         public override void OnDeinitializeMelon()
@@ -359,19 +367,24 @@ namespace BenchMod
 
         public override void OnUpdate()
         {
-            bool btn = ReadMenuButton();
-            if (btn && !_prevBtn) MenuOpen = !MenuOpen;
-            _prevBtn = btn;
-
-            if (Time.time - _rescan > 1.0f)
+            // Every frame path is guarded: one broken reflection call must not kill the game.
+            try
             {
-                _rescan = Time.time;
-                Rescan();
-            }
+                bool btn = ReadMenuButton();
+                if (btn && !_prevBtn) MenuOpen = !MenuOpen;
+                _prevBtn = btn;
 
-            if (SpeedOn) ApplySpeed();
-            if (LongArmsOn) ApplyArms();
-            if (ApplyBounce) ApplyPhysics();
+                if (Time.time - _rescan > 1.0f)
+                {
+                    _rescan = Time.time;
+                    Rescan();
+                }
+
+                if (SpeedOn) ApplySpeed();
+                if (LongArmsOn) ApplyArms();
+                if (ApplyBounce) ApplyPhysics();
+            }
+            catch { }
         }
 
         private void Rescan()

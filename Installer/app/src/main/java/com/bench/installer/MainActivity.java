@@ -34,6 +34,13 @@ public class MainActivity extends Activity {
     private static final String MOD_DIR = "/sdcard/Mods";
     private static final String MOD_FILE = "BenchMod.dll";
 
+    // LemonLoader writes its log next to the game's data dir.
+    private static final String LOG_PATH =
+            "/sdcard/Android/data/" + BuildConfig.GAME_PACKAGE + "/files/MelonLoader/Latest.log";
+    // Older LemonLoader builds put it here.
+    private static final String LOG_PATH_ALT =
+            "/sdcard/MelonLoader/Latest.log";
+
     private TextView status;
     private Button install;
     private final Handler ui = new Handler(Looper.getMainLooper());
@@ -44,27 +51,41 @@ public class MainActivity extends Activity {
 
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
-        root.setPadding(48, 64, 48, 48);
+        root.setPadding(48, 48, 48, 48);
 
         TextView title = new TextView(this);
         title.setText("BENCH");
-        title.setTextSize(34);
+        title.setTextSize(32);
         title.setGravity(Gravity.START);
         root.addView(title);
 
         status = new TextView(this);
-        status.setTextSize(17);
-        status.setPadding(0, 24, 0, 32);
+        status.setTextSize(16);
+        status.setPadding(0, 20, 0, 24);
         status.setText("not installed");
         root.addView(status);
 
         install = new Button(this);
         install.setText("INSTALL MOD");
-        install.setTextSize(20);
+        install.setTextSize(18);
         install.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) { start(); }
         });
         root.addView(install);
+
+        Button remove = new Button(this);
+        remove.setText("REMOVE MOD");
+        remove.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { removeMod(); }
+        });
+        root.addView(remove);
+
+        Button log = new Button(this);
+        log.setText("VIEW LOG");
+        log.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { showLog(); }
+        });
+        root.addView(log);
 
         Button perms = new Button(this);
         perms.setText("grant file access");
@@ -89,8 +110,10 @@ public class MainActivity extends Activity {
     protected void onResume() {
         super.onResume();
         if (!hasStorage()) say("need file access - tap the button");
-        else if (new File(MOD_DIR, MOD_FILE).exists()) say("installed - " + MOD_DIR + "/" + MOD_FILE);
-        else say("ready to install");
+        else {
+            File f = new File(MOD_DIR, MOD_FILE);
+            say(f.exists() ? "installed - " + f.length() + " bytes" : "mod not installed");
+        }
     }
 
     private void askStorage() {
@@ -107,14 +130,59 @@ public class MainActivity extends Activity {
     }
 
     private boolean hasStorage() {
-        if (Build.VERSION.SDK_INT >= 30)
-            return Environment.isExternalStorageManager();
+        if (Build.VERSION.SDK_INT >= 30) return Environment.isExternalStorageManager();
         return checkSelfPermission("android.permission.WRITE_EXTERNAL_STORAGE")
                 == android.content.pm.PackageManager.PERMISSION_GRANTED;
     }
 
     private void say(String s) {
         ui.post(new Runnable() { @Override public void run() { status.setText(s); } });
+    }
+
+    private void removeMod() {
+        if (!hasStorage()) { askStorage(); return; }
+        File f = new File(MOD_DIR, MOD_FILE);
+        if (!f.exists()) { say("nothing to remove"); return; }
+        say(f.delete() ? "mod removed - game will launch clean" : "could not delete " + f);
+    }
+
+    private void showLog() {
+        if (!hasStorage()) { askStorage(); return; }
+
+        File f = new File(LOG_PATH);
+        if (!f.exists()) f = new File(LOG_PATH_ALT);
+        if (!f.exists()) { say("no log at " + LOG_PATH + "\nhas the game been launched once?"); return; }
+
+        StringBuilder sb = new StringBuilder();
+        java.io.BufferedReader r = null;
+        try {
+            r = new java.io.BufferedReader(new java.io.FileReader(f));
+            String line;
+            while ((line = r.readLine()) != null) sb.append(line).append('\n');
+        } catch (Exception e) {
+            say("read failed: " + e.getMessage());
+            return;
+        } finally {
+            if (r != null) try { r.close(); } catch (Exception ignored) { }
+        }
+
+        String all = sb.toString();
+        // the tail is what matters; the head is Unity boilerplate
+        if (all.length() > 12000) all = all.substring(all.length() - 12000);
+
+        TextView tv = new TextView(this);
+        tv.setTextSize(11);
+        tv.setTextIsSelectable(true);
+        tv.setText(all);
+
+        ScrollView sv = new ScrollView(this);
+        sv.addView(tv);
+
+        android.app.AlertDialog.Builder b = new android.app.AlertDialog.Builder(this);
+        b.setTitle("MelonLoader log");
+        b.setView(sv);
+        b.setPositiveButton("close", null);
+        b.show();
     }
 
     private void start() {
@@ -160,7 +228,7 @@ public class MainActivity extends Activity {
                     if (dst.exists() && !dst.delete()) throw new Exception("cannot replace old mod");
                     if (!tmp.renameTo(dst)) throw new Exception("cannot write " + dst);
 
-                    say("installed - " + (got / 1024) + " KB");
+                    say("installed - " + got + " bytes");
                 } catch (Exception e) {
                     say("failed: " + e.getMessage());
                 } finally {
@@ -172,7 +240,6 @@ public class MainActivity extends Activity {
     }
 
     private void launchGame() {
-        // LemonLoader patches the game's own package; launching by intent needs the real name.
         Intent i = getPackageManager().getLaunchIntentForPackage(BuildConfig.GAME_PACKAGE);
         if (i == null) { say("game not installed, or package name is wrong: " + BuildConfig.GAME_PACKAGE); return; }
         startActivity(i);
