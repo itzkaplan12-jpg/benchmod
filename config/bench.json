@@ -1,0 +1,17 @@
+{
+  "playerClass": "FILL_player_class",
+  "speedFields": [
+    "FILL_speed_field"
+  ],
+  "speedBase": 6.5,
+  "headTransform": "",
+  "leftHandTransforms": [
+    "FILL_left_hand_path"
+  ],
+  "rightHandTransforms": [
+    "FILL_right_hand_path"
+  ],
+  "monsterClass": "FILL_monster_class",
+  "monsterNameField": "",
+  "monsterTagFields": []
+}

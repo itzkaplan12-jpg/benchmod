@@ -1,84 +1,149 @@
-// BenchMod.cs - Gorilla Tag (Quest, il2cpp) plugin for LemonLoader / MelonLoader
+// BenchMod.cs - config-driven Quest mod for Unity IL2CPP games
+// Bind to any game by filling config/bench.json. No hardcoded game names.
 using System;
-using System.Collections;
 using System.Collections.Generic;
+using System.IO;
 using System.Reflection;
-using HarmonyLib;
 using MelonLoader;
 using UnityEngine;
-using GorillaLocomotion;
-using GorillaTag;
 
-[assembly: MelonInfo(typeof(BenchMod.BenchMod), "BenchMod", "1.0.0", "olliE")]
+[assembly: MelonInfo(typeof(BenchMod.BenchMod), "BenchMod", "2.0.0", "olliE")]
 [assembly: MelonGame(null, null)]
 
 namespace BenchMod
 {
+    [Serializable]
+    public class BenchConfig
+    {
+        // --- player ---
+        public string playerClass = "";          // e.g. "PlayerController"
+        public string[] speedFields = new string[0];   // float fields to overwrite
+        public float speedBase = 6.5f;           // game's natural speed, used as the multiplier base
+        public string headTransform = "";        // optional, defaults to Camera.main
+
+        // --- long arms ---
+        public string[] leftHandTransforms = new string[0];
+        public string[] rightHandTransforms = new string[0];
+
+        // --- esp ---
+        public string monsterClass = "";         // component to scan for
+        public string monsterNameField = "";     // optional string field on it
+        public string[] monsterTagFields = new string[0]; // bool fields that mark a monster
+    }
+
     public class BenchMod : MelonMod
     {
         // ---- toggles ----
         public static bool SpeedOn;
-        public static float SpeedMul = 2.0f;      // clamped 1.0 - 3.0
+        public static float SpeedMul = 2.0f;
         public static bool LongArmsOn;
-        public static float ArmScale = 1.45f;     // clamped 1.0 - 2.2
+        public static float ArmScale = 1.45f;
         public static bool EspOn = true;
         public static bool MonsterOnly;
         public static bool MenuOpen = true;
 
-        private static MelonPreferences_Category _cfg;
-        private static MelonPreferences_Entry<float> _pSpeed, _pArm;
-        private static MelonPreferences_Entry<bool> _pEsp;
+        public static BenchConfig Cfg = new BenchConfig();
 
-        private static readonly List<VRRig> _rigs = new List<VRRig>(32);
-        private float _rigScan;
+        private static readonly Dictionary<string, Type> _typeCache = new Dictionary<string, Type>(StringComparer.Ordinal);
+        private static readonly List<Component> _targets = new List<Component>(64);
+        private static readonly Dictionary<FieldInfo, float> _origFloat = new Dictionary<FieldInfo, float>();
+        private static readonly List<Transform> _hands = new List<Transform>(4);
+        private static Component _player;
+        private static Type _playerType, _monsterType;
+
+        private float _rescan;
         private GUIStyle _lbl, _hdr;
-        private Rect _menu = new Rect(24, 24, 300, 340);
+        private Rect _menu = new Rect(24, 24, 320, 400);
         private bool _prevBtn;
+        private string _status = "config not loaded";
 
-        private static FieldInfo _fMaxSpeed, _fJumpMul, _fVelLimit;
-        private static PropertyInfo _pInstance;
-        private static bool _speedResolved;
+        private static string ConfigPath =>
+            Path.Combine(MelonEnvironment.UserDataDirectory, "BenchMod", "bench.json");
 
         public override void OnInitializeMelon()
         {
-            _cfg = MelonPreferences.CreateCategory("BenchMod");
-            _pSpeed = _cfg.CreateEntry("SpeedMul", 2.0f);
-            _pArm   = _cfg.CreateEntry("ArmScale", 1.45f);
-            _pEsp   = _cfg.CreateEntry("EspOn", true);
-            SpeedMul = Mathf.Clamp(_pSpeed.Value, 1f, 3f);
-            ArmScale = Mathf.Clamp(_pArm.Value, 1f, 2.2f);
-            EspOn    = _pEsp.Value;
-
-            new HarmonyLib.Harmony("bench.gorillatag").PatchAll(typeof(BenchMod).Assembly);
-            ResolvePlayerFields();
+            Directory.CreateDirectory(Path.GetDirectoryName(ConfigPath));
+            if (!File.Exists(ConfigPath)) WriteTemplate();
+            LoadConfig();
             LoggerInstance.Msg("bench mod up");
         }
 
         public override void OnDeinitializeMelon()
         {
-            _pSpeed.Value = SpeedMul;
-            _pArm.Value   = ArmScale;
-            _pEsp.Value   = EspOn;
-            MelonPreferences.Save();
+            // put the game back the way it was
+            foreach (var kv in _origFloat)
+                if (kv.Key != null) { try { kv.Key.SetValue(_player, kv.Value); } catch { } }
+            _origFloat.Clear();
         }
 
-        private static void ResolvePlayerFields()
+        private void WriteTemplate()
         {
-            if (_speedResolved) return;
-            var t = typeof(Player);
-            const BindingFlags Pub = BindingFlags.Public | BindingFlags.Static;
-            _pInstance = t.GetProperty("Instance", Pub) ?? t.GetProperty("instance", Pub);
-            const BindingFlags AnyInst = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance;
-            _fMaxSpeed = t.GetField("maxSpeed", AnyInst);
-            _fJumpMul  = t.GetField("jumpMultiplier", AnyInst);
-            _fVelLimit = t.GetField("velocityLimit", AnyInst);
-            _speedResolved = _pInstance != null;
-            if (!_speedResolved) MelonLogger.Warning("Player.Instance not found - speed disabled");
+            var t = new BenchConfig
+            {
+                playerClass = "FILL_player_class",
+                speedFields = new[] { "FILL_speed_field" },
+                speedBase = 6.5f,
+                leftHandTransforms = new[] { "FILL_left_hand_path" },
+                rightHandTransforms = new[] { "FILL_right_hand_path" },
+                monsterClass = "FILL_monster_class",
+                monsterNameField = "",
+                monsterTagFields = new string[0]
+            };
+            File.WriteAllText(ConfigPath, JsonUtility.ToJson(t, true));
         }
 
-        private static object PlayerInst()
+        private void LoadConfig()
         {
-            return _pInstance?.GetValue(null);
+            try
+            {
+                Cfg = JsonUtility.FromJson<BenchConfig>(File.ReadAllText(ConfigPath)) ?? new BenchConfig();
+                _typeCache.Clear();
+                _playerType = null; _monsterType = null; _player = null; _hands.Clear();
+                _status = string.IsNullOrEmpty(Cfg.playerClass) || Cfg.playerClass.StartsWith("FILL")
+                    ? "config needs filling"
+                    : "config loaded";
+            }
+            catch (Exception e)
+            {
+                _status = "config error: " + e.Message;
+                LoggerInstance.Warning(_status);
+            }
+        }
+
+        // ---- type resolution ----
+        private static Type Resolve(string name)
+        {
+            if (string.IsNullOrEmpty(name) || name.StartsWith("FILL")) return null;
+            if (_typeCache.TryGetValue(name, out var cached)) return cached;
+
+            var asms = AppDomain.CurrentDomain.GetAssemblies();
+            for (int i = 0; i < asms.Length; i++)
+            {
+                Type[] types;
+                try { types = asms[i].GetTypes(); }
+                catch { continue; }
+                for (int j = 0; j < types.Length; j++)
+                {
+                    if (types[j].Name == name)
+                    {
+                        _typeCache[name] = types[j];
+                        return types[j];
+                    }
+                }
+            }
+            _typeCache[name] = null;
+            return null;
+        }
+
+        private static Component FindInstance(Type t)
+        {
+            if (t == null) return null;
+            try
+            {
+                var found = UnityEngine.Object.FindObjectsOfType(t);
+                return found != null && found.Length > 0 ? found[0] as Component : null;
+            }
+            catch { return null; }
         }
 
         public override void OnUpdate()
@@ -89,88 +154,98 @@ namespace BenchMod
             _prevBtn = btn;
 
             if (SpeedOn) ApplySpeed();
-            if (Time.time - _rigScan > 0.5f) { _rigScan = Time.time; ScanRigs(); }
+            if (LongArmsOn) ApplyArms();
+            if (Time.time - _rescan > 0.5f) { _rescan = Time.time; ScanTargets(); }
         }
 
         private void ApplySpeed()
         {
-            ResolvePlayerFields();
-            var p = PlayerInst();
-            if (p == null) return;
-            try
-            {
-                const float baseSpeed = 6.5f;
-                if (_fMaxSpeed != null) _fMaxSpeed.SetValue(p, baseSpeed * SpeedMul);
-                if (_fVelLimit != null) _fVelLimit.SetValue(p, baseSpeed * SpeedMul * 1.15f);
-                // jump capped low so terrain steps stay stable
-                if (_fJumpMul != null)  _fJumpMul.SetValue(p, Mathf.Min(SpeedMul, 1.6f));
-            }
-            catch (Exception e)
-            {
-                MelonLogger.Warning("speed: " + e.Message);
-                SpeedOn = false;
-            }
-        }
+            if (_playerType == null) { _playerType = Resolve(Cfg.playerClass); if (_playerType == null) return; }
+            if (_player == null) { _player = FindInstance(_playerType); if (_player == null) return; }
 
-        internal static void PushArms(VRRig rig)
-        {
-            if (rig == null) return;
-            var head = rig.head;
-            if (head == null) return;
-            var lh = rig.leftHand;
-            var rh = rig.rightHand;
-            if (lh != null) lh.position = head.position + (lh.position - head.position) * ArmScale;
-            if (rh != null) rh.position = head.position + (rh.position - head.position) * ArmScale;
-        }
-
-        [HarmonyPatch(typeof(VRRig), "PostTick")]
-        private static class Patch_PostTick
-        {
-            private static void Postfix(VRRig __instance)
+            for (int i = 0; i < Cfg.speedFields.Length; i++)
             {
-                if (!LongArmsOn || __instance == null) return;
-                PushArms(__instance);
-            }
-        }
-
-        private static void ScanRigs()
-        {
-            _rigs.Clear();
-            try
-            {
-                var cache = VRRigCache.Instance;
-                if (cache != null)
+                var f = _playerType.GetField(Cfg.speedFields[i],
+                    BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);
+                if (f == null || f.FieldType != typeof(float)) continue;
+                try
                 {
-                    const BindingFlags AnyInst = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance;
-                    var f = cache.GetType().GetField("rigs", AnyInst) ?? cache.GetType().GetField("_rigs", AnyInst);
-                    if (f?.GetValue(cache) is IList<VRRig> list)
-                    {
-                        for (int i = 0; i < list.Count; i++) if (list[i] != null) _rigs.Add(list[i]);
-                        return;
-                    }
+                    if (!_origFloat.ContainsKey(f)) _origFloat[f] = (float)f.GetValue(_player);
+                    f.SetValue(_player, Cfg.speedBase * SpeedMul);
                 }
+                catch { }
             }
-            catch { }
-
-            // bounded scene fallback, capped so a corrupted cache cannot hang the frame
-            var all = UnityEngine.Object.FindObjectsOfType<VRRig>();
-            int n = Mathf.Min(all.Length, 64);
-            for (int i = 0; i < n; i++) if (all[i] != null) _rigs.Add(all[i]);
         }
 
-        private static bool IsMonster(VRRig rig)
+        private void ApplyArms()
         {
+            if (_player == null) return;
+            var head = Camera.main != null ? Camera.main.transform : _player.transform;
+
+            if (_hands.Count == 0) ResolveHands();
+            for (int i = 0; i < _hands.Count; i++)
+            {
+                var h = _hands[i];
+                if (h == null) continue;
+                h.position = head.position + (h.position - head.position) * ArmScale;
+            }
+        }
+
+        private void ResolveHands()
+        {
+            _hands.Clear();
+            if (_player == null) return;
+            Collect(_player.transform, Cfg.leftHandTransforms);
+            Collect(_player.transform, Cfg.rightHandTransforms);
+            if (Camera.main != null)
+            {
+                Collect(Camera.main.transform, Cfg.leftHandTransforms);
+                Collect(Camera.main.transform, Cfg.rightHandTransforms);
+            }
+        }
+
+        private void Collect(Transform root, string[] names)
+        {
+            for (int i = 0; i < names.Length; i++)
+            {
+                if (string.IsNullOrEmpty(names[i]) || names[i].StartsWith("FILL")) continue;
+                var t = root.Find(names[i]);
+                if (t != null && !_hands.Contains(t)) _hands.Add(t);
+            }
+        }
+
+        private void ScanTargets()
+        {
+            _targets.Clear();
+            if (_monsterType == null) { _monsterType = Resolve(Cfg.monsterClass); if (_monsterType == null) return; }
             try
             {
-                var mgr = GorillaTagManager.instance;
-                if (mgr == null) return false;
-                var m = mgr.GetType().GetMethod("IsInfected", BindingFlags.Public | BindingFlags.Instance);
-                if (m != null && m.Invoke(mgr, new object[] { rig }) is bool b) return b;
-                var f = mgr.GetType().GetField("currentInfected", BindingFlags.Public | BindingFlags.Instance);
-                if (f?.GetValue(mgr) is IList inf && inf.Contains(rig)) return true;
+                var found = UnityEngine.Object.FindObjectsOfType(_monsterType);
+                int n = Mathf.Min(found.Length, 128);
+                for (int i = 0; i < n; i++) if (found[i] != null) _targets.Add(found[i]);
             }
             catch { }
+        }
+
+        private bool IsTagged(Component c)
+        {
+            if (Cfg.monsterTagFields.Length == 0) return false;
+            var t = c.GetType();
+            for (int i = 0; i < Cfg.monsterTagFields.Length; i++)
+            {
+                var f = t.GetField(Cfg.monsterTagFields[i], BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);
+                if (f == null) continue;
+                try { if (f.GetValue(c) is bool b && b) return true; } catch { }
+            }
             return false;
+        }
+
+        private string NameOf(Component c)
+        {
+            if (string.IsNullOrEmpty(Cfg.monsterNameField)) return c.GetType().Name;
+            var f = c.GetType().GetField(Cfg.monsterNameField, BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);
+            if (f == null) return c.GetType().Name;
+            try { return f.GetValue(c) as string ?? c.GetType().Name; } catch { return c.GetType().Name; }
         }
 
         public override void OnGUI()
@@ -179,35 +254,26 @@ namespace BenchMod
             {
                 _lbl = new GUIStyle(GUI.skin.label) { fontSize = 16, fontStyle = FontStyle.Bold };
                 _lbl.normal.textColor = Color.white;
-                _hdr = new GUIStyle(GUI.skin.label) { fontSize = 20, fontStyle = FontStyle.Bold };
+                _hdr = new GUIStyle(GUI.skin.label) { fontSize = 18, fontStyle = FontStyle.Bold };
                 _hdr.normal.textColor = Color.cyan;
             }
 
             var cam = Camera.main;
             if (EspOn && cam != null)
             {
-                var self = PlayerInst() as Player;
-                var ownRig = self != null ? self.offlineVRRig : null;
-
-                for (int i = 0; i < _rigs.Count; i++)
+                for (int i = 0; i < _targets.Count; i++)
                 {
-                    var rig = _rigs[i];
-                    if (rig == null || rig.head == null) continue;
-                    if (ownRig != null && rig == ownRig) continue;
+                    var c = _targets[i];
+                    if (c == null) continue;
+                    if (MonsterOnly && !IsTagged(c)) continue;
 
-                    bool monster = IsMonster(rig);
-                    if (MonsterOnly && !monster) continue;
-
-                    var wp = rig.head.position;
+                    var wp = c.transform.position;
                     var sp = cam.WorldToScreenPoint(wp);
                     if (sp.z <= 0f) continue;
 
                     float d = Vector3.Distance(cam.transform.position, wp);
-                    string name = "gorilla";
-                    try { if (!string.IsNullOrEmpty(rig.playerName)) name = rig.playerName; } catch { }
-                    string txt = name + " [" + d.ToString("F0") + "m]" + (monster ? "  <MONSTER>" : "");
-
-                    _lbl.normal.textColor = monster ? Color.red : Color.white;
+                    string txt = NameOf(c) + " [" + d.ToString("F0") + "m]";
+                    _lbl.normal.textColor = IsTagged(c) ? Color.red : Color.white;
                     GUI.Label(new Rect(sp.x - 60f, Screen.height - sp.y - 20f, 240f, 24f), txt, _lbl);
                 }
             }
@@ -219,17 +285,27 @@ namespace BenchMod
         private void DrawMenu(int id)
         {
             GUILayout.BeginVertical();
+            GUILayout.Label(_status, GUI.skin.label);
+
             GUILayout.Label("movement", _hdr);
             SpeedOn = GUILayout.Toggle(SpeedOn, "speed");
             SpeedMul = GUILayout.HorizontalSlider(SpeedMul, 1f, 3f);
             GUILayout.Label("  x" + SpeedMul.ToString("F2"));
+
+            GUILayout.Space(6);
+            GUILayout.Label("arms", _hdr);
             LongArmsOn = GUILayout.Toggle(LongArmsOn, "long arms");
             ArmScale = GUILayout.HorizontalSlider(ArmScale, 1f, 2.2f);
             GUILayout.Label("  x" + ArmScale.ToString("F2"));
-            GUILayout.Space(8);
+
+            GUILayout.Space(6);
             GUILayout.Label("esp", _hdr);
             EspOn = GUILayout.Toggle(EspOn, "esp on");
-            MonsterOnly = GUILayout.Toggle(MonsterOnly, "monster only");
+            MonsterOnly = GUILayout.Toggle(MonsterOnly, "tagged only");
+            GUILayout.Label("  targets: " + _targets.Count);
+
+            GUILayout.Space(6);
+            if (GUILayout.Button("reload config")) { LoadConfig(); _rescan = 0f; }
             GUILayout.EndVertical();
             GUI.DragWindow();
         }

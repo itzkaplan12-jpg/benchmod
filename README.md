@@ -1,91 +1,109 @@
-# BenchMod — Gorilla Tag (Quest)
+# BenchMod — Unity Quest game mod
 
-Quest mod for Gorilla Tag: movement speed, extended arm reach, player ESP with monster tagging.
+Config-driven mod for any Unity **IL2CPP** game on Meta Quest. Speed, extended arm reach, entity ESP.
+Binds to a game by name, not by hardcoded offsets — fill `config/bench.json` and it works.
 
-Built for **LemonLoader** (MelonLoader on Android). Ships as a `.dll` plugin. An APK is produced by
-injecting that DLL into a LemonLoader-patched Gorilla Tag build.
+Built for **LemonLoader** (MelonLoader on Android). Ships as a `.dll` plugin.
 
-## What it does
+## Features
 
-| Feature | Control | Notes |
+| Feature | Control | How it binds |
 |---|---|---|
-| Speed | slider 1.0x – 3.0x | `maxSpeed` / `velocityLimit`, jump capped at 1.6x so terrain steps stay stable |
-| Long arms | slider 1.0x – 2.2x | postfix on `VRRig.PostTick`, pushes hands outward from the head |
-| Player ESP | toggle | name + distance, drawn through `Camera.main.WorldToScreenPoint` |
-| Monster ESP | toggle | filters to infected rigs via `GorillaTagManager.IsInfected` |
-| Menu | B / Y button | draggable IMGUI window |
+| Speed | slider 1.0x – 3.0x | overwrites float fields on the player class, restores originals on unload |
+| Long arms | slider 1.0x – 2.2x | pushes hand transforms outward from the head each frame |
+| Entity ESP | toggle | scans for the monster class, projects to screen with name + distance |
+| Tagged-only filter | toggle | reads configured bool fields to highlight tagged entities |
+| Menu | B / Y button | draggable IMGUI window, live config reload |
 
-Preferences persist through MelonLoader's preference system.
+## How binding works
+
+Nothing is hardcoded. `config/bench.json` names what to touch:
+
+```json
+{
+  "playerClass": "PlayerController",
+  "speedFields": ["maxSpeed", "velocityLimit"],
+  "speedBase": 6.5,
+  "leftHandTransforms": ["Hands/Left"],
+  "rightHandTransforms": ["Hands/Right"],
+  "monsterClass": "Monster",
+  "monsterNameField": "displayName",
+  "monsterTagFields": ["isHostile"]
+}
+```
+
+`playerClass` and `monsterClass` are **type names**, not paths — the mod scans loaded assemblies
+and matches on name. Transform paths are relative to the player or the camera; whichever resolves first wins.
+
+`speedBase` is the game's natural speed. The slider multiplies it, so `x2.0` at `speedBase 6.5`
+writes `13.0` into every field in `speedFields`.
+
+## Finding the names
+
+```powershell
+.\scripts\dump_il2cpp.ps1 -Package com.vendor.game
+```
+
+Pulls the APK, extracts `libil2cpp.so` + `global-metadata.dat`, runs Il2CppDumper, and writes:
+
+```
+dump/classes.txt   every type name
+dump/fields.txt    every field name
+dump/dump.cs       full generated C# stubs
+```
+
+Grep for candidates:
+
+```powershell
+Select-String -Path .\dump\classes.txt -Pattern "Player|Monster|Enemy|Creature|NPC"
+```
+
+Then open `dump/dump.cs` and read the fields on the class you found. That gives you
+`speedFields`, `monsterNameField`, and `monsterTagFields`.
+
+Needs `Il2CppDumper.exe` in `tools/Il2CppDumper/` — from
+https://github.com/Perfare/Il2CppDumper/releases
 
 ## Build
 
-Gorilla Tag Quest is IL2CPP — the APK contains `libil2cpp.so` and `global-metadata.dat`, not
-managed assemblies. LemonLoader generates the interop assemblies on the headset at first launch.
-Those generated files are the build references.
-
 ```powershell
 # 1. launch the LemonLoader-patched game once, sit at the menu ~30s, close it
-# 2. pull the generated assemblies
+# 2. pull the generated interop assemblies
 .\scripts\fetch_refs.ps1 -FromDevice
 
-# 3. build the plugin
+# 3. build
 dotnet build .\BenchMod\BenchMod.csproj -c Release
 #    -> BenchMod\bin\Release\BenchMod.dll
 ```
 
-Already have the assemblies on disk? `.\scripts\fetch_refs.ps1 -ManagedDir "C:\gt\Il2CppAssemblies"`
-
 `refs/` is gitignored. Game assemblies are not redistributed here.
 
-## Install (headset, on-device)
-
-1. Install **LemonLoader** on the Quest.
-2. Point it at your Gorilla Tag install and let it patch.
-3. Push `BenchMod.dll` to `/sdcard/Mods/`.
-4. Launch the game. The `BENCH` window appears in the top-left.
-
-## Install (APK route)
+## Install
 
 ```powershell
-.\scripts\build_apk.ps1 `
-  -Apk    "C:\path\to\GorillaTag-lemon.apk" `
-  -ModDll ".\BenchMod\bin\Release\BenchMod.dll"
-# -> dist\GorillaTag-lemon-bench.apk
+adb shell mkdir -p /sdcard/Mods
+adb push .\BenchMod\bin\Release\BenchMod.dll /sdcard/Mods/
 ```
 
-`-Apk` must already contain the MelonLoader runtime. This script adds the plugin and re-signs; it does
-not install the loader.
-
-```powershell
-adb uninstall com.AnotherAxiom.GorillaTag   # signing key changed
-adb install -r .\dist\GorillaTag-lemon-bench.apk
-```
-
-## CI
-
-`.github/workflows/build.yml` builds the DLL on every push.
-
-- **DLL artifact** — needs `REFS_ZIP_URL` secret: a zip of `Assembly-CSharp.dll` plus the Unity modules.
-- **APK artifact** — manual dispatch only, needs `GORILLA_APK_URL` secret: a LemonLoader-patched APK.
-- **Release** — push a `v*` tag, the DLL is attached.
+Config lives at `/sdcard/Android/data/<package>/files/MelonLoader/UserData/BenchMod/bench.json`.
+A template is written on first launch — fill it, then hit **reload config** in the menu.
 
 ## Version drift
 
-Game updates rename fields. Everything that touches the game is reflected and fails soft:
+Every game-facing member is reflected and fails soft:
 
-- `Player.Instance`, `maxSpeed`, `velocityLimit`, `jumpMultiplier` — `ResolvePlayerFields()`
-- `VRRigCache.Instance.rigs` — falls back to a bounded `FindObjectsOfType<VRRig>()` (64 cap)
-- `GorillaTagManager.IsInfected` / `currentInfected` — monster tagging disables itself if neither resolves
-
-If speed stops working after an update, check the MelonLoader log for `Player.Instance not found`
-and fix the field names in one place.
+- Missing type → feature silently disables, `_status` in the menu says what is wrong
+- Missing field → skipped, other fields still apply
+- Original float values are captured before the first write and restored on unload
 
 ## Layout
 
 ```
-BenchMod/BenchMod.cs      plugin source
-BenchMod/BenchMod.csproj  build, references refs/
-scripts/fetch_refs.ps1    pull game assemblies
-scripts/build_apk.ps1     inject + sign APK
-.github/workflows/        CI
+BenchMod/BenchMod.cs       plugin source
+BenchMod/BenchMod.csproj   build, references refs/
+config/bench.json          example binding
+scripts/dump_il2cpp.ps1    extract + dump game classes
+scripts/fetch_refs.ps1     pull interop assemblies from headset
+scripts/build_apk.ps1      inject + sign APK
+.github/workflows/         CI
 ```
