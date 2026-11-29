@@ -11,7 +11,7 @@ if (dllUrl == null || dllUrl.isEmpty()) {
             : "https://github.com/OWNER/REPO/releases/latest/download/BenchMod.dll"
 }
 def gamePkg = System.getenv("GAME_PACKAGE")
-if (gamePkg == null || gamePkg.isEmpty()) gamePkg = "com.PlayGilla.GILLA"
+if (gamePkg == null || gamePkg.isEmpty()) gamePkg = "com.playgilla.gilla"
 
 android {
     namespace "com.bench.installer"

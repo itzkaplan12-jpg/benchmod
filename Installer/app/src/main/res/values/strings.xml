@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">Bench Installer</string>
-    <!-- Set this once the package name is known: adb shell pm list packages | findstr gilla -->
-    <string name="game_package">com.PlayGilla.GILLA</string>
+    <!-- Real package name, read off the headset with the SCAN GAME button. -->
+    <string name="game_package">com.playgilla.gilla</string>
 </resources>

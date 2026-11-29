@@ -247,17 +247,38 @@ public class MainActivity extends Activity {
     }
 
     /**
-     * Reads the game's own APK and reports what a mod loader needs to know:
-     * Unity version, ABIs, and whether it is a split install.
+     * Reads the game's own APK and reports what a mod loader needs to know.
      * PackageManager.sourceDir points at base.apk, which is world readable.
      */
+    private String resolveGamePackage() {
+        try {
+            getPackageManager().getPackageInfo(BuildConfig.GAME_PACKAGE, 0);
+            return BuildConfig.GAME_PACKAGE;
+        } catch (Exception ignored) { }
+
+        try {
+            for (android.content.pm.PackageInfo p : getPackageManager().getInstalledPackages(0)) {
+                String n = p.packageName.toLowerCase();
+                if (n.contains("gilla") || n.contains("gorilla")) return p.packageName;
+            }
+        } catch (Exception ignored) { }
+        return null;
+    }
+
     private void scanGame() {
         if (!hasStorage()) { askStorage(); return; }
 
         StringBuilder sb = new StringBuilder();
         try {
-            android.content.pm.PackageInfo pi = getPackageManager()
-                    .getPackageInfo(BuildConfig.GAME_PACKAGE, 0);
+            String pkg = resolveGamePackage();
+            if (pkg == null) {
+                sb.append("no game found.\n\nlooking for: ").append(BuildConfig.GAME_PACKAGE).append('\n');
+                sb.append("and any package containing 'gilla'.\n");
+                show("game scan", sb.toString());
+                return;
+            }
+
+            android.content.pm.PackageInfo pi = getPackageManager().getPackageInfo(pkg, 0);
 
             sb.append("package   ").append(pi.packageName).append('\n');
             sb.append("version   ").append(pi.versionName)
@@ -327,23 +348,30 @@ public class MainActivity extends Activity {
             sb.append("scan failed: ").append(e).append('\n');
         }
 
+        show("game scan", sb.toString());
+    }
+
+    private void show(String title, String body) {
         TextView tv = new TextView(this);
         tv.setTextSize(11);
         tv.setTextIsSelectable(true);
-        tv.setText(sb.toString());
+        tv.setText(body);
 
         ScrollView sv = new ScrollView(this);
         sv.addView(tv);
 
         android.app.AlertDialog.Builder b = new android.app.AlertDialog.Builder(this);
-        b.setTitle("game scan");
+        b.setTitle(title);
         b.setView(sv);
         b.setPositiveButton("close", null);
         b.show();
     }
 
-    private void launchGame() {        Intent i = getPackageManager().getLaunchIntentForPackage(BuildConfig.GAME_PACKAGE);
-        if (i == null) { say("game not installed, or package name is wrong: " + BuildConfig.GAME_PACKAGE); return; }
+    private void launchGame() {
+        String pkg = resolveGamePackage();
+        if (pkg == null) { say("game not found. check the package name."); return; }
+        Intent i = getPackageManager().getLaunchIntentForPackage(pkg);
+        if (i == null) { say("no launcher for " + pkg); return; }
         startActivity(i);
     }
 }
