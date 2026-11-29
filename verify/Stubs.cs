@@ -13,7 +13,24 @@ namespace UnityEngine
     public class Component : Object
     {
         public Transform transform => null;
+        public T[] GetComponentsInChildren<T>(bool includeInactive) where T : Component => Array.Empty<T>();
         public new Type GetType() => typeof(Component);
+    }
+
+    public class Collider : Component
+    {
+        public PhysicMaterial sharedMaterial { get; set; }
+    }
+
+    public enum PhysicMaterialCombine { Average, Minimum, Multiply, Maximum }
+
+    public class PhysicMaterial
+    {
+        public PhysicMaterial(string name) { }
+        public float bounciness { get; set; }
+        public float friction { get; set; }
+        public PhysicMaterialCombine bounceCombine { get; set; }
+        public PhysicMaterialCombine frictionCombine { get; set; }
     }
 
     public class Behaviour : Component { }

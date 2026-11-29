@@ -25,8 +25,14 @@ namespace BenchMod
         public float speedMultiplier = 1.25f;    // 1.0 - 3.0
         public bool safeSpeed = true;            // cap + ease
         public float safeSpeedMax = 1.35f;       // ceiling when safeSpeed is on
+        public bool instantSpeed = false;        // true = write the value on the first frame, no ramp
         public float armScale = 1.45f;           // 1.0 - 2.2
         public bool espEnabled = true;
+
+        // --- physics ---
+        public bool applyBounce = false;         // rewrite the player collider material
+        public float bounciness = 0.6f;          // 0 = dead, 1 = trampoline
+        public float friction = 0f;              // 0 = no wall grip, 1 = sticky
 
         // --- long arms ---
         public string[] leftHandTransforms = new string[0];
@@ -46,6 +52,10 @@ namespace BenchMod
         // SafeSpeed caps the multiplier and eases changes so movement stays plausible.
         public static bool SafeSpeed = true;
         public static float SafeSpeedMax = 1.35f;
+        public static bool InstantSpeed;
+        public static bool ApplyBounce;
+        public static float Bounciness = 0.6f;
+        public static float Friction = 0f;
         private static float _appliedMul = 1f;
         public static bool LongArmsOn;
         public static float ArmScale = 1.45f;
@@ -85,6 +95,10 @@ namespace BenchMod
             foreach (var kv in _origFloat)
                 if (kv.Key != null) { try { kv.Key.SetValue(_player, kv.Value); } catch { } }
             _origFloat.Clear();
+
+            foreach (var kv in _origMat)
+                if (kv.Key != null) { try { kv.Key.sharedMaterial = kv.Value; } catch { } }
+            _origMat.Clear();
         }
 
         private void WriteTemplate()
@@ -114,6 +128,10 @@ namespace BenchMod
             Cfg.speedMultiplier = SpeedMul;
             Cfg.safeSpeed = SafeSpeed;
             Cfg.safeSpeedMax = SafeSpeedMax;
+            Cfg.instantSpeed = InstantSpeed;
+            Cfg.applyBounce = ApplyBounce;
+            Cfg.bounciness = Bounciness;
+            Cfg.friction = Friction;
             Cfg.armScale = ArmScale;
             Cfg.espEnabled = EspOn;
             try
@@ -134,6 +152,10 @@ namespace BenchMod
                 SpeedMul   = Mathf.Clamp(Cfg.speedMultiplier, 1f, 3f);
                 SafeSpeed  = Cfg.safeSpeed;
                 SafeSpeedMax = Mathf.Clamp(Cfg.safeSpeedMax, 1f, 3f);
+                InstantSpeed = Cfg.instantSpeed;
+                ApplyBounce  = Cfg.applyBounce;
+                Bounciness   = Mathf.Clamp(Cfg.bounciness, 0f, 1f);
+                Friction     = Mathf.Clamp(Cfg.friction, 0f, 1f);
                 ArmScale   = Mathf.Clamp(Cfg.armScale, 1f, 2.2f);
                 EspOn      = Cfg.espEnabled;
 
@@ -194,6 +216,7 @@ namespace BenchMod
 
             if (SpeedOn) ApplySpeed();
             if (LongArmsOn) ApplyArms();
+            if (ApplyBounce) ApplyPhysics();
             if (Time.time - _rescan > 0.5f) { _rescan = Time.time; ScanTargets(); }
         }
 
@@ -221,9 +244,17 @@ namespace BenchMod
             float ceiling = SafeSpeed ? SafeSpeedMax : 3f;
             float target = Mathf.Clamp(SpeedMul, 1f, ceiling);
 
-            // ease toward target so a slider move never snaps the value in one frame
-            _appliedMul = Mathf.Lerp(_appliedMul, target, 0.08f);
-            if (Mathf.Abs(_appliedMul - target) < 0.002f) _appliedMul = target;
+            if (InstantSpeed)
+            {
+                // no ramp: the value is written on the frame the toggle flips
+                _appliedMul = target;
+            }
+            else
+            {
+                // ease toward target so a slider move never snaps the value in one frame
+                _appliedMul = Mathf.Lerp(_appliedMul, target, 0.08f);
+                if (Mathf.Abs(_appliedMul - target) < 0.002f) _appliedMul = target;
+            }
 
             float written = Cfg.speedBase * _appliedMul;
 
@@ -276,6 +307,53 @@ namespace BenchMod
                 var t = root.Find(names[i]);
                 if (t != null && !_hands.Contains(t)) _hands.Add(t);
             }
+        }
+
+        // Wall grip lives on the player's collider material. Bounciness low + friction high
+        // is what feels sticky; the fix is the opposite, applied to every collider on the rig.
+        private static readonly List<Collider> _colliders = new List<Collider>(16);
+        private static readonly Dictionary<Collider, PhysicMaterial> _origMat = new Dictionary<Collider, PhysicMaterial>();
+
+        private void ApplyPhysics()
+        {
+            if (_player == null) return;
+            if (_colliders.Count == 0) CollectColliders();
+
+            for (int i = 0; i < _colliders.Count; i++)
+            {
+                var c = _colliders[i];
+                if (c == null) continue;
+                try
+                {
+                    if (!_origMat.ContainsKey(c)) _origMat[c] = c.sharedMaterial;
+
+                    var m = c.sharedMaterial;
+                    if (m == null)
+                    {
+                        m = new PhysicMaterial("bench");
+                        c.sharedMaterial = m;
+                    }
+
+                    m.bounciness = Bounciness;
+                    m.friction = Friction;
+                    // Maximum/Minimum make the combine rule pick our value over the wall's
+                    m.bounceCombine = PhysicMaterialCombine.Maximum;
+                    m.frictionCombine = PhysicMaterialCombine.Minimum;
+                }
+                catch { }
+            }
+        }
+
+        private void CollectColliders()
+        {
+            _colliders.Clear();
+            try
+            {
+                var found = _player.GetComponentsInChildren<Collider>(true);
+                int n = Mathf.Min(found.Length, 16);
+                for (int i = 0; i < n; i++) if (found[i] != null) _colliders.Add(found[i]);
+            }
+            catch { }
         }
 
         private void ScanTargets()
@@ -359,6 +437,15 @@ namespace BenchMod
             SpeedMul = GUILayout.HorizontalSlider(SpeedMul, 1f, ceiling);
             if (SpeedMul > ceiling) SpeedMul = ceiling;
             GUILayout.Label("  set x" + SpeedMul.ToString("F2") + "   live x" + _appliedMul.ToString("F2"));
+            InstantSpeed = GUILayout.Toggle(InstantSpeed, "instant (no ramp)");
+
+            GUILayout.Space(6);
+            GUILayout.Label("physics", _hdr);
+            ApplyBounce = GUILayout.Toggle(ApplyBounce, "bouncy walls");
+            Bounciness = GUILayout.HorizontalSlider(Bounciness, 0f, 1f);
+            GUILayout.Label("  bounce " + Bounciness.ToString("F2"));
+            Friction = GUILayout.HorizontalSlider(Friction, 0f, 1f);
+            GUILayout.Label("  friction " + Friction.ToString("F2"));
 
             GUILayout.Space(6);
             GUILayout.Label("arms", _hdr);

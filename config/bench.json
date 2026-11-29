@@ -8,8 +8,12 @@
   "speedMultiplier": 1.25,
   "safeSpeed": true,
   "safeSpeedMax": 1.35,
+  "instantSpeed": false,
   "armScale": 1.45,
   "espEnabled": true,
+  "applyBounce": false,
+  "bounciness": 0.6,
+  "friction": 0.0,
   "leftHandTransforms": [
     "FILL_left_hand_path"
   ],
